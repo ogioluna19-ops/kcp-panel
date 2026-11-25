@@ -320,14 +320,17 @@ function deviceForm(dev, preClient) {
   // El código se formatea solo: mayúsculas y guion cada 4 caracteres (XXXX-XXXX-XXXX),
   // tal como lo genera la app. Se acepta pegado, en minúsculas o con separadores raros.
   const codeEl = d.querySelector('#f_code');
+  const formatCode = v => v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12).replace(/(.{4})(?=.)/g, '$1-');
   codeEl.addEventListener('input', () => {
-    const clean = codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
-    codeEl.value = clean.replace(/(.{4})(?=.)/g, '$1-');
+    codeEl.value = formatCode(codeEl.value);
   });
   d.querySelector('#f_save').onclick = async () => {
     const err = m => { d.querySelector('#f_err').textContent = m; };
-    const code = d.querySelector('#f_code').value.trim().toUpperCase();
-    if (!editing && !/^[A-Z0-9-]{6,40}$/.test(code)) return err('Código inválido (6–40 letras, números o guiones).');
+    const code = formatCode(codeEl.value);
+    codeEl.value = code;
+    if (!editing && !/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) {
+      return err('Código inválido: debe tener 3 pares de 4 caracteres (ej. ABCD-1234-EF56).');
+    }
     let clientId = d.querySelector('#f_client').value || null, created = null;
     if (!editing && modeEl.value === 'new') {
       const nc = {
