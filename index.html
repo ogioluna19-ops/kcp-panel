@@ -111,10 +111,11 @@ async function enter(user) {
   const { data, error } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
   if (error || !data || !data.active) { await sb.auth.signOut(); return showLogin('Tu usuario no tiene acceso o está desactivado.'); }
   me = data;
+  tab = 'clients';
   $('#login').hidden = true; $('#app').hidden = false;
   $('#who').textContent = `${me.email} · ${me.role === 'admin' ? 'Administrador' : 'Revendedor'}`;
-  const tabs = [['clients', '👤 Clientes'], ['devices', '📺 Dispositivos'], ['accounts', '🌐 Cuentas Xtream (DNS)']];
-  if (isAdmin()) tabs.push(['users', '👥 Usuarios'], ['log', '🧾 Registro']);
+  const tabs = [['clients', '👤 Clientes'], ['devices', '📺 Dispositivos']];
+  if (isAdmin()) tabs.push(['accounts', '🌐 Cuentas Xtream (DNS)'], ['users', '👥 Usuarios'], ['log', '🧾 Registro']);
   $('#tabs').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('');
   render();
 }
@@ -136,9 +137,11 @@ $('#tabs').addEventListener('click', e => {
 function render() {
   if (tab === 'clients') return viewClients();
   if (tab === 'devices') return viewDevices();
-  if (tab === 'accounts') return viewAccounts();
-  if (tab === 'users') return viewUsers();
-  if (tab === 'log') return viewLog();
+  if (tab === 'accounts' && isAdmin()) return viewAccounts();
+  if (tab === 'users' && isAdmin()) return viewUsers();
+  if (tab === 'log' && isAdmin()) return viewLog();
+  tab = 'clients';
+  return viewClients();
 }
 
 // ---------- Diálogo ----------
@@ -155,20 +158,23 @@ const licOptions = '<div class="note">La <b>licencia</b> es el vencimiento de la
 async function viewClients() {
   $('#view').innerHTML = '<div class="empty">Cargando…</div>';
   const [c, a, dv] = await Promise.all([
-    sb.from('clients').select('*, accounts(name), devices(id,device_code,label,status), profiles(email)').order('created_at', { ascending: false }),
-    sb.from('accounts').select('id,name,dns').order('name'),
+    sb.from('clients').select('*, devices(id,device_code,label,status), profiles(email)').order('created_at', { ascending: false }),
+    sb.rpc('list_accounts'),
     sb.from('devices').select('id,client_id,status')
   ]);
   if (c.error) return fail(c.error);
+  if (a.error) return fail(a.error);
   cache.clients = c.data; cache.accounts = a.data || []; cache.devices = dv.data || [];
+  const accName = id => cache.accounts.find(x => x.id === id)?.name || '';
   const rows = c.data.map(x => {
     const devs = x.devices || [];
     const act = devs.filter(d => d.status === 'active').length;
     const expired = x.expires_at && new Date(x.expires_at) < new Date();
+    const aname = accName(x.account_id);
     return `
-    <tr data-q="${esc((x.name + ' ' + (x.xtream_user || '') + ' ' + (x.accounts?.name || '') + ' ' + devs.map(d => d.device_code + ' ' + (d.label || '')).join(' ')).toLowerCase())}">
+    <tr data-q="${esc((x.name + ' ' + (x.xtream_user || '') + ' ' + aname + ' ' + devs.map(d => d.device_code + ' ' + (d.label || '')).join(' ')).toLowerCase())}">
       <td><b>${esc(x.name)}</b>${x.notes ? `<div class="mut" style="font-size:12px">${esc(x.notes)}</div>` : ''}${isAdmin() ? `<div class="mut" style="font-size:12px">${esc(x.profiles?.email || '')}</div>` : ''}</td>
-      <td>${esc(x.accounts?.name || '—')}<div class="mono mut" style="font-size:12px">${esc(x.xtream_user || '')}</div></td>
+      <td>${esc(aname || '—')}<div class="mono mut" style="font-size:12px">${esc(x.xtream_user || '')}</div></td>
       <td><b>${act} / ${x.max_devices}</b>
         <div class="mut" style="font-size:12px">${devs.map(d => `• ${esc(d.label || 'Equipo')} <span class="mono">${esc(d.device_code)}</span>${d.status !== 'active' ? ' (' + STATUS[d.status].toLowerCase() + ')' : ''}`).join('<br>') || 'Sin dispositivos'}</div></td>
       <td>${x.expires_at ? fdate(x.expires_at) + (expired ? ' ⚠️' : '') : '—'}</td>
@@ -196,7 +202,7 @@ async function viewClients() {
 
 function accountSelect(id, sel) {
   return `<select id="${id}"><option value="">— elige una cuenta —</option>` + cache.accounts.map(a =>
-    `<option value="${a.id}" ${sel === a.id ? 'selected' : ''}>${esc(a.name)} (${(a.dns || []).length} DNS)</option>`).join('') + '</select>';
+    `<option value="${a.id}" ${sel === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('') + '</select>';
 }
 const dateToIso = v => v ? new Date(v + 'T23:59:59').toISOString() : null;
 const isoToDate = v => v ? new Date(v).toISOString().slice(0, 10) : '';
@@ -243,9 +249,10 @@ async function viewDevices() {
   const [d, c, a] = await Promise.all([
     sb.from('devices').select('*, clients(name,xtream_user,status,expires_at), profiles(email)').order('created_at', { ascending: false }),
     sb.from('clients').select('id,name,xtream_user,max_devices,account_id').order('name'),
-    sb.from('accounts').select('id,name,dns').order('name')
+    sb.rpc('list_accounts')
   ]);
   if (d.error) return fail(d.error);
+  if (a.error) return fail(a.error);
   cache.devices = d.data; cache.clients = c.data || []; cache.accounts = a.data || [];
   const rows = cache.devices.map(x => {
     const cl = x.clients;
